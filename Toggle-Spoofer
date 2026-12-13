@@ -12,7 +12,7 @@ local SUB_TIMEOUT = 1
 
 local done = {}
 local inaccessible = {}
-local made, skipped, locked = 0, 0, 0
+local made, skipped, locked, blocked = 0, 0, 0, 0
 
 local function log(...)
     print("[Toggler]", ...)
@@ -44,6 +44,62 @@ local function poll(predicate, timeout)
     end
     return predicate()
 end
+
+local parentGui = (gethui and gethui()) or player:WaitForChild("PlayerGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "AccessoryTogglerHud"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 9999
+gui.Parent = parentGui
+
+local function makeLabel(y, color)
+    local label = Instance.new("TextLabel")
+    label.Font = Enum.Font.FredokaOne
+    label.TextSize = 18
+    label.TextColor3 = color
+    label.TextStrokeColor3 = Color3.fromRGB(120, 20, 70)
+    label.TextStrokeTransparency = 0.4
+    label.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    label.BackgroundTransparency = 0.1
+    label.Size = UDim2.fromOffset(220, 32)
+    label.Position = UDim2.new(0.5, 0, 0, y)
+    label.AnchorPoint = Vector2.new(0.5, 0)
+    label.Text = ""
+    label.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = label
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(255, 150, 200)
+    stroke.Thickness = 2
+    stroke.Parent = label
+
+    return label
+end
+
+local loadedLabel = makeLabel(10, Color3.fromRGB(226, 68, 140))
+local blockedLabel = makeLabel(48, Color3.fromRGB(214, 60, 60))
+
+local function refreshHud()
+    loadedLabel.Text = made .. " Loaded"
+    blockedLabel.Text = blocked .. " Blocked"
+end
+
+local function addLoaded()
+    made += 1
+    refreshHud()
+end
+
+local function addBlocked()
+    blocked += 1
+    refreshHud()
+end
+
+refreshHud()
 
 local utilities = waitChild(RS, "Utilities", 30)
 local getRemoteEvent = require(waitChild(utilities, "GetRemoteEvent", 30))
@@ -315,7 +371,7 @@ local function putClone(acc, genderFolder, itemName, label, index)
     end
     clone.Parent = itemFolder
     detach(clone)
-    made += 1
+    addLoaded()
 end
 
 local function process(itemName, gender, genderFolder)
@@ -324,6 +380,7 @@ local function process(itemName, gender, genderFolder)
 
     if not equip(itemName) then
         skipped += 1
+        addBlocked()
         return
     end
 
@@ -374,9 +431,11 @@ local function process(itemName, gender, genderFolder)
                         putClone(still, genderFolder, itemName, "Accessory" .. variant.index .. " (base)", variant.index)
                     else
                         locked += 1
+                        addBlocked()
                     end
                 else
                     locked += 1
+                    addBlocked()
                 end
             end
         end
@@ -441,19 +500,16 @@ log("man pass done:", made, "clones total,", locked, "locked")
 notify("All toggles spoofed successfully for Woman & Man!", 8)
 task.wait(2)
 
---[[ SynSaveInstance — loader (miroirs à jour + contournement InstanceHandle) ]]
-
 local SSI = "saveinstance"
 local CACHE = "ssi_cache.luau"
 
 local OPTIONS = {
     RemovePlayerCharacters = false,
-    Binary = false, -- on force le XML : pas d'inlining des handles
-    XML = true, -- alias inverse, pour les versions qui le connaissent
+    Binary = false,
+    XML = true,
     ShowStatus = true,
 }
 
--- Miroirs vivants (le dépôt luau/UniversalSynSaveInstance est mort)
 local SOURCES = {
     "https://raw.githubusercontent.com/rbxlx/UniversalSynSaveInstance/main/",
     "https://codeberg.org/phoriah/UniversalSynSaveInstance/raw/branch/main/",
@@ -492,11 +548,9 @@ assert(source, "[SSI] Téléchargement impossible et aucun cache valide.")
 pcall(writefile, CACHE, source)
 
 local function patch(src)
-    -- 1) Neutralise l'inlining : les handles ne partent plus dans le blob d'attributs
     local out, n = src:gsub("attributeRefsInline%s*=%s*OPTIONS%.Binary", "attributeRefsInline = false")
     if n > 0 then return out, "inline-off" end
 
-    -- 2) Sinon : résolution du handle tolérante (motif multiligne, nouvelle version)
     out, n = src:gsub(
         "attributeRefOfHandle%s*=%s*function%s*%(%s*handle%s*%)(.-)end",
         "attributeRefOfHandle = function(h) local ok, r = pcall(function() return h:Get() end) if not ok or not r then return nil end return refs[r] end"
@@ -520,7 +574,6 @@ if not ok then
     local msg = tostring(err2)
     warn("[SSI] Échec : " .. msg)
 
-    -- Retentative en XML pur, avec un nom de fichier différent (le garde anti-doublon bloque sinon)
     OPTIONS.Binary = false
     OPTIONS.FilePath = "ssi_retry_" .. os.time()
     local ok2, err3 = pcall(run, OPTIONS)
