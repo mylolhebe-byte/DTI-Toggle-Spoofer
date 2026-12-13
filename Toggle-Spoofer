@@ -8,6 +8,7 @@ local WORKERS = 4
 local EQUIP_TIMEOUT = 0.8
 local TOGGLE_TIMEOUT = 1.2
 local UNEQUIP_TIMEOUT = 0.5
+local SUB_TIMEOUT = 1
 
 local done = {}
 local inaccessible = {}
@@ -326,6 +327,23 @@ local function process(itemName, gender, genderFolder)
         return
     end
 
+    local subs = entry and subOn(entry) or {}
+
+    if entry and type(entry.SubToggles) == "table" then
+        pcall(function() toggleRemote:FireServer(itemName, 1, subs, {}, nil) end)
+        poll(function()
+            local f = equippedFolder(getCharacter())
+            local found = f and f:FindFirstChild(itemName)
+            if not found then return end
+            for _, d in ipairs(found:GetDescendants()) do
+                if d:GetAttribute("SubToggleHidden") == true then
+                    return
+                end
+            end
+            return true
+        end, SUB_TIMEOUT)
+    end
+
     local character = getCharacter()
     local folder = equippedFolder(character)
     local base = folder and folder:FindFirstChild(itemName)
@@ -335,8 +353,6 @@ local function process(itemName, gender, genderFolder)
     end
 
     if entry and #variants > 0 then
-        local subs = subOn(entry)
-
         for _, variant in ipairs(variants) do
             if variant.index ~= 1 then
                 pcall(function() toggleRemote:FireServer(itemName, variant.index, subs, variant.swap, nil) end)
@@ -404,7 +420,7 @@ local function runPass(gender)
     end
 
     while finished < workers do
-        RunService.Heartbeat:Wait()
+        RunService.Heartbeat::Wait()
     end
 end
 
