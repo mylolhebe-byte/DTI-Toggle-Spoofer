@@ -1,0 +1,369 @@
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+
+local FOLDER = "AccessoryToggler"
+local WORKERS = 4
+local EQUIP_TIMEOUT = 0.8
+local TOGGLE_TIMEOUT = 1.2
+local UNEQUIP_TIMEOUT = 0.5
+
+local done = {}
+local inaccessible = {}
+local plainDone = {}
+local made, skipped, locked = 0, 0, 0
+
+local function log(...)
+    print("[Toggler]", ...)
+end
+
+local function waitChild(parent, name, timeout)
+    local t = os.clock()
+    repeat
+        local f = parent and parent:FindFirstChild(name)
+        if f then return f end
+        task.wait(0.2)
+    until os.clock() - t > (timeout or 30)
+    return nil
+end
+
+local function getCharacter()
+    local c = player.Character
+    if c and c:FindFirstChildOfClass("Humanoid") and c:FindFirstChild("HumanoidRootPart") then
+        return c
+    end
+end
+
+local function poll(predicate, timeout)
+    local deadline = os.clock() + timeout
+    while os.clock() < deadline do
+        local result = predicate()
+        if result then return result end
+        RunService.Heartbeat:Wait()
+    end
+    return predicate()
+end
+
+local utilities = waitChild(RS, "Utilities", 30)
+local getRemoteEvent = require(waitChild(utilities, "GetRemoteEvent", 30))
+local equipRemote = getRemoteEvent("EquipItem")
+local unequipRemote = getRemoteEvent("UnequipItem")
+local toggleRemote = getRemoteEvent("DressUpToggle")
+local changeGenderRemote = getRemoteEvent("ChangeGender")
+local forcePoseStopRemote = getRemoteEvent("ForcePoseStop")
+local notifyRemote = getRemoteEvent("Notify")
+assert(equipRemote and unequipRemote and toggleRemote, "[Toggler] remotes introuvables")
+
+local function notify(message, duration, kind)
+    log(message)
+    if notifyRemote then
+        pcall(function()
+            notifyRemote:FireClient(player, { Message = message, Duration = duration or 4, Type = kind or "Info" })
+        end)
+    end
+end
+
+local function uniqueName(folder, base)
+    if not folder:FindFirstChild(base) then return base end
+    local i = 2
+    while folder:FindFirstChild(base .. " (" .. i .. ")") do i += 1 end
+    return base .. " (" .. i .. ")"
+end
+
+local function detach(accessory)
+    for _, d in ipairs(accessory:GetDescendants()) do
+        if d:IsA("BasePart") then
+            d.Anchored = true
+            d.CanCollide = false
+            d.Massless = true
+        elseif d:IsA("WeldConstraint") or d:IsA("ManualWeld") or d:IsA("Motor6D") or d:IsA("Weld") then
+            d:Destroy()
+        end
+    end
+end
+
+local function equippedFolder(character)
+    return character and character:FindFirstChild("EquippedAccessories")
+end
+
+local function unequip(name)
+    pcall(function() unequipRemote:FireServer(name) end)
+    poll(function()
+        local folder = equippedFolder(getCharacter())
+        return folder and not folder:FindFirstChild(name)
+    end, UNEQUIP_TIMEOUT)
+end
+
+local function equip(itemName)
+    if inaccessible[itemName] then return end
+    local character = getCharacter()
+    if not character then return end
+    local folder = equippedFolder(character)
+    if folder and folder:FindFirstChild(itemName) then
+        return folder[itemName]
+    end
+    pcall(function() equipRemote:FireServer(itemName) end)
+    local found = poll(function()
+        local f = equippedFolder(getCharacter())
+        return f and f:FindFirstChild(itemName)
+    end, EQUIP_TIMEOUT)
+    if not found then
+        inaccessible[itemName] = true
+    end
+    return found
+end
+
+local function giveVip()
+    local content = RS:FindFirstChild("Content")
+    local market = content and content:FindFirstChild("Marketplace")
+    local id
+    local gamepass = market and market:FindFirstChild("Gamepass")
+    local registryModule = gamepass and gamepass:FindFirstChild("Registry")
+    if registryModule then
+        local ok, registry = pcall(require, registryModule)
+        if ok and registry then
+            local ok2, entry = pcall(function() return registry:Get("VIP") end)
+            if ok2 and type(entry) == "table" then id = entry.GamepassId end
+        end
+    end
+    local fired = false
+    for _, d in ipairs(RS:GetDescendants()) do
+        if d:IsA("RemoteEvent") and d.Name:lower():find("vip", 1, true) then
+            pcall(function() d:FireServer(id) end)
+            fired = true
+        end
+    end
+    log(fired and ("VIP remote fired (id " .. tostring(id) .. ")") or "no VIP remote found")
+end
+
+local function toggleData()
+    local content = RS:FindFirstChild("Content")
+    local module = content and content:FindFirstChild("Toggles")
+    if not module then return {} end
+    local ok, data = pcall(require, module)
+    return ok and type(data) == "table" and data or {}
+end
+
+local function entryFor(data, itemName, gender)
+    local entry = data[itemName]
+    if type(entry) ~= "table" then return end
+
+    if not entry.Gendered then
+        return entry, false
+    end
+
+    local own = entry[gender]
+    if type(own) == "table" and not own.Ignore then
+        return own, false
+    end
+
+    local other = entry[gender == "Man" and "Woman" or "Man"]
+    if type(other) == "table" and not other.Ignore then
+        return other, true
+    end
+end
+
+local function subOn(entry)
+    local t = {}
+    if type(entry.SubToggles) == "table" then
+        for name in pairs(entry.SubToggles) do t[name] = "On" end
+    end
+    return t
+end
+
+local function variantsFor(entry)
+    local out = {}
+    local function scan(toggles)
+        if type(toggles) ~= "table" then return end
+        for index, toggle in ipairs(toggles) do
+            if type(toggle) == "table" then
+                if type(toggle.SwapToggles) == "table" then
+                    for key, def in pairs(toggle.SwapToggles) do
+                        local options = type(def) == "table" and def.options
+                        if type(options) == "table" then
+                            for optionIndex, option in ipairs(options) do
+                                local name = type(option) == "table" and option.Name or option
+                                if type(name) == "string" and name ~= "None" then
+                                    table.insert(out, { index = index, swap = { [key] = { index = optionIndex } }, label = name })
+                                end
+                            end
+                        end
+                    end
+                end
+                if type(toggle.ToggleTo) == "string" then
+                    table.insert(out, { index = index, swap = {}, label = toggle.ToggleTo })
+                end
+            end
+        end
+    end
+    scan(entry.Toggles)
+    if type(entry.Skins) == "table" then
+        for _, skin in ipairs(entry.Skins) do
+            if type(skin) == "table" then scan(skin.Toggles) end
+        end
+    end
+    return out
+end
+
+local function changeGender(gender)
+    pcall(function() forcePoseStopRemote:FireServer() end)
+    task.wait(0.25)
+    pcall(function() changeGenderRemote:FireServer(gender) end)
+    local ok = poll(function()
+        local c = player.Character
+        local value = c and c:FindFirstChild("Gender")
+        if value and value.Value == gender and c:FindFirstChildOfClass("Humanoid") then
+            return true
+        end
+    end, 15)
+    task.wait(0.4)
+    return ok
+end
+
+local root = RS:FindFirstChild(FOLDER) or Instance.new("Folder")
+root.Name = FOLDER
+root.Parent = RS
+root:ClearAllChildren()
+
+giveVip()
+
+assert(getCharacter(), "[Toggler] no character")
+
+local data = toggleData()
+local allNames = {}
+for itemName in pairs(data) do table.insert(allNames, itemName) end
+table.sort(allNames)
+
+local function putClone(acc, genderFolder, itemName, label, index)
+    local itemFolder = genderFolder:FindFirstChild(itemName)
+    if not itemFolder then
+        itemFolder = Instance.new("Folder")
+        itemFolder.Name = itemName
+        itemFolder.Parent = genderFolder
+    end
+
+    local clone = acc:Clone()
+    clone.Name = uniqueName(itemFolder, label)
+    clone:SetAttribute("SpoofSource", itemName)
+    if index then
+        clone:SetAttribute("ToggleIndex", index)
+    end
+    clone.Parent = itemFolder
+    detach(clone)
+    made += 1
+end
+
+local function process(itemName, gender, genderFolder)
+    local entry, borrowed = entryFor(data, itemName, gender)
+    if not entry then
+        skipped += 1
+        return
+    end
+
+    if not data[itemName].Gendered then
+        if gender == "Man" and plainDone[itemName] then
+            skipped += 1
+            return
+        end
+        plainDone[itemName] = true
+    end
+
+    local variants = variantsFor(entry)
+    if #variants == 0 then
+        skipped += 1
+        return
+    end
+
+    if not equip(itemName) then
+        skipped += 1
+        return
+    end
+
+    local subs = subOn(entry)
+    local baseDone = false
+
+    for _, variant in ipairs(variants) do
+        pcall(function() toggleRemote:FireServer(itemName, variant.index, subs, variant.swap, nil) end)
+
+        local acc = poll(function()
+            local folder = equippedFolder(getCharacter())
+            local found = folder and folder:FindFirstChild(itemName)
+            if found and found:GetAttribute("ToggleIndex") == variant.index then
+                return found
+            end
+        end, TOGGLE_TIMEOUT)
+
+        if acc then
+            putClone(acc, genderFolder, itemName, variant.label, variant.index)
+        elseif borrowed and not baseDone then
+            local folder = equippedFolder(getCharacter())
+            local base = folder and folder:FindFirstChild(itemName)
+            if base then
+                putClone(base, genderFolder, itemName, "Base", nil)
+                baseDone = true
+            else
+                locked += 1
+            end
+        else
+            locked += 1
+        end
+    end
+
+    unequip(itemName)
+
+    local itemFolder = genderFolder:FindFirstChild(itemName)
+    if itemFolder and #itemFolder:GetChildren() == 0 then
+        itemFolder:Destroy()
+    end
+end
+
+local function runPass(gender)
+    inaccessible = {}
+    local genderFolder = root:FindFirstChild(gender) or Instance.new("Folder")
+    genderFolder.Name = gender
+    genderFolder.Parent = root
+
+    local cursor = 0
+    local finished = 0
+    local workers = math.min(WORKERS, #allNames)
+
+    for _ = 1, workers do
+        task.spawn(function()
+            while true do
+                cursor += 1
+                local itemName = allNames[cursor]
+                if not itemName then break end
+                local key = gender .. "|" .. itemName
+                if not done[key] then
+                    done[key] = true
+                    local ok, err = pcall(process, itemName, gender, genderFolder)
+                    if not ok then
+                        log("error on", itemName, ":", err)
+                    end
+                end
+            end
+            finished += 1
+        end)
+    end
+
+    while finished < workers do
+        RunService.Heartbeat:Wait()
+    end
+end
+
+runPass("Woman")
+log("woman pass done:", made, "variants,", locked, "locked")
+
+notify("Woman toggle spoofer is finished, starting on Man now!", 5)
+
+if not changeGender("Man") then
+    notify("Gender change timed out, continuing on Man anyway", 4, "Error")
+end
+task.wait(0.8)
+assert(getCharacter(), "[Toggler] no character after gender change")
+
+runPass("Man")
+log("man pass done:", made, "variants total,", locked, "locked")
+
+notify("All toggles spoofed successfully for Woman & Man!", 8)
