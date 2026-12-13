@@ -11,7 +11,6 @@ local UNEQUIP_TIMEOUT = 0.5
 
 local done = {}
 local inaccessible = {}
-local plainDone = {}
 local made, skipped, locked = 0, 0, 0
 
 local function log(...)
@@ -55,11 +54,48 @@ local forcePoseStopRemote = getRemoteEvent("ForcePoseStop")
 local notifyRemote = getRemoteEvent("Notify")
 assert(equipRemote and unequipRemote and toggleRemote, "[Toggler] remotes introuvables")
 
+local notificationController = nil
+do
+    local client = RS:FindFirstChild("Client")
+    local controllers = client and client:FindFirstChild("Controllers")
+    local module = controllers and controllers:FindFirstChild("NotificationController")
+    if module then
+        local ok, result = pcall(require, module)
+        if ok and type(result) == "table" and type(result.Notify) == "function" then
+            notificationController = result
+        end
+    end
+end
+
+local systemMessageRemote = getRemoteEvent("SendSystemMessage")
+
+log("notification controller:", notificationController and "OK" or "NIL")
+
 local function notify(message, duration, kind)
     log(message)
-    if notifyRemote then
-        pcall(function()
+    local shown = false
+
+    if notificationController then
+        shown = pcall(function()
+            notificationController:Notify(message, duration or 4, kind or "Info", nil, false, false)
+        end)
+    end
+
+    if not shown and notifyRemote then
+        shown = pcall(function()
             notifyRemote:FireClient(player, { Message = message, Duration = duration or 4, Type = kind or "Info" })
+        end)
+    end
+
+    if not shown and notifyRemote then
+        shown = pcall(function()
+            notifyRemote:FireAllClients({ Message = message, Duration = duration or 4, Type = kind or "Info" })
+        end)
+    end
+
+    if not shown and systemMessageRemote then
+        pcall(function()
+            systemMessageRemote:FireClient(player, message)
         end)
     end
 end
@@ -143,6 +179,35 @@ local function toggleData()
     if not module then return {} end
     local ok, data = pcall(require, module)
     return ok and type(data) == "table" and data or {}
+end
+
+local function itemList(data)
+    local seen, names = {}, {}
+    for name in pairs(data) do
+        if type(name) == "string" and not seen[name] then
+            seen[name] = true
+            table.insert(names, name)
+        end
+    end
+    local content = RS:FindFirstChild("Content")
+    if content then
+        for _, moduleName in ipairs({ "Catalog", "Items", "Accessories" }) do
+            local module = content:FindFirstChild(moduleName)
+            if module and module:IsA("ModuleScript") then
+                local ok, extra = pcall(require, module)
+                if ok and type(extra) == "table" then
+                    for name in pairs(extra) do
+                        if type(name) == "string" and not seen[name] then
+                            seen[name] = true
+                            table.insert(names, name)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(names)
+    return names
 end
 
 local function entryFor(data, itemName, gender)
@@ -231,9 +296,7 @@ giveVip()
 assert(getCharacter(), "[Toggler] no character")
 
 local data = toggleData()
-local allNames = {}
-for itemName in pairs(data) do table.insert(allNames, itemName) end
-table.sort(allNames)
+local allNames = itemList(data)
 
 local function putClone(acc, genderFolder, itemName, label, index)
     local itemFolder = genderFolder:FindFirstChild(itemName)
@@ -256,57 +319,50 @@ end
 
 local function process(itemName, gender, genderFolder)
     local entry, borrowed = entryFor(data, itemName, gender)
-    if not entry then
-        skipped += 1
-        return
-    end
-
-    if not data[itemName].Gendered then
-        if gender == "Man" and plainDone[itemName] then
-            skipped += 1
-            return
-        end
-        plainDone[itemName] = true
-    end
-
-    local variants = variantsFor(entry)
-    if #variants == 0 then
-        skipped += 1
-        return
-    end
+    local variants = entry and variantsFor(entry) or {}
 
     if not equip(itemName) then
         skipped += 1
         return
     end
 
-    local subs = subOn(entry)
-    local baseDone = false
+    local character = getCharacter()
+    local folder = equippedFolder(character)
+    local base = folder and folder:FindFirstChild(itemName)
 
-    for _, variant in ipairs(variants) do
-        pcall(function() toggleRemote:FireServer(itemName, variant.index, subs, variant.swap, nil) end)
+    if base then
+        putClone(base, genderFolder, itemName, "Accessory", nil)
+    end
 
-        local acc = poll(function()
-            local folder = equippedFolder(getCharacter())
-            local found = folder and folder:FindFirstChild(itemName)
-            if found and found:GetAttribute("ToggleIndex") == variant.index then
-                return found
+    if entry and #variants > 0 then
+        local subs = subOn(entry)
+
+        for _, variant in ipairs(variants) do
+            if variant.index ~= 1 then
+                pcall(function() toggleRemote:FireServer(itemName, variant.index, subs, variant.swap, nil) end)
+
+                local acc = poll(function()
+                    local f = equippedFolder(getCharacter())
+                    local found = f and f:FindFirstChild(itemName)
+                    if found and found:GetAttribute("ToggleIndex") == variant.index then
+                        return found
+                    end
+                end, TOGGLE_TIMEOUT)
+
+                if acc then
+                    putClone(acc, genderFolder, itemName, "Accessory" .. variant.index, variant.index)
+                elseif borrowed then
+                    local f = equippedFolder(getCharacter())
+                    local still = f and f:FindFirstChild(itemName)
+                    if still then
+                        putClone(still, genderFolder, itemName, "Accessory" .. variant.index .. " (base)", variant.index)
+                    else
+                        locked += 1
+                    end
+                else
+                    locked += 1
+                end
             end
-        end, TOGGLE_TIMEOUT)
-
-        if acc then
-            putClone(acc, genderFolder, itemName, variant.label, variant.index)
-        elseif borrowed and not baseDone then
-            local folder = equippedFolder(getCharacter())
-            local base = folder and folder:FindFirstChild(itemName)
-            if base then
-                putClone(base, genderFolder, itemName, "Base", nil)
-                baseDone = true
-            else
-                locked += 1
-            end
-        else
-            locked += 1
         end
     end
 
@@ -353,7 +409,7 @@ local function runPass(gender)
 end
 
 runPass("Woman")
-log("woman pass done:", made, "variants,", locked, "locked")
+log("woman pass done:", made, "clones,", locked, "locked")
 
 notify("Woman toggle spoofer is finished, starting on Man now!", 5)
 
@@ -364,6 +420,6 @@ task.wait(0.8)
 assert(getCharacter(), "[Toggler] no character after gender change")
 
 runPass("Man")
-log("man pass done:", made, "variants total,", locked, "locked")
+log("man pass done:", made, "clones total,", locked, "locked")
 
 notify("All toggles spoofed successfully for Woman & Man!", 8)
