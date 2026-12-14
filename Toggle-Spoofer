@@ -3,6 +3,29 @@ local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
 
+local ALLOWED_PLACES = {
+    [15101393044] = true,
+}
+
+local ALLOWED_GAMES = {
+    [5835882155] = true,
+}
+
+local ALLOWED_NAME = "dress to impress"
+
+local function isAllowed()
+    if ALLOWED_PLACES[game.PlaceId] then return true end
+    if ALLOWED_GAMES[game.GameId] then return true end
+    local name = (game.Name or ""):lower()
+    if name:find(ALLOWED_NAME, 1, true) then return true end
+    return false
+end
+
+if not isAllowed() then
+    player:Kick("You can only run this script on Dress To Impress.")
+    return
+end
+
 local FOLDER = "AccessoryToggler"
 local WORKERS = 4
 local EQUIP_TIMEOUT = 0.8
@@ -238,30 +261,59 @@ local function toggleData()
     return ok and type(data) == "table" and data or {}
 end
 
+local function addNames(set, seen, data, count)
+    for name, value in pairs(data) do
+        if type(name) == "string" and #name >= 3 and name:match("^%u") and not seen[name] then
+            if type(value) == "table" then
+                seen[name] = true
+                set[name] = true
+                count.value += 1
+            end
+        end
+    end
+end
+
 local function itemList(data)
-    local seen, names = {}, {}
+    local set, seen = {}, {}
+    local count = { value = 0 }
+
     for name in pairs(data) do
         if type(name) == "string" and not seen[name] then
             seen[name] = true
-            table.insert(names, name)
+            set[name] = true
+            count.value += 1
         end
     end
+
+    local toggleCount = count.value
     local content = RS:FindFirstChild("Content")
+
     if content then
-        for _, moduleName in ipairs({ "Catalog", "Items", "Accessories" }) do
+        for _, moduleName in ipairs({ "Catalog", "Items", "Accessories", "ItemData", "Database", "Clothing", "Shop", "Store" }) do
             local module = content:FindFirstChild(moduleName)
             if module and module:IsA("ModuleScript") then
                 local ok, extra = pcall(require, module)
                 if ok and type(extra) == "table" then
-                    for name in pairs(extra) do
-                        if type(name) == "string" and not seen[name] then
-                            seen[name] = true
-                            table.insert(names, name)
-                        end
+                    addNames(set, seen, extra, count)
+                end
+            end
+        end
+
+        if count.value <= toggleCount then
+            for _, module in ipairs(content:GetDescendants()) do
+                if module:IsA("ModuleScript") then
+                    local ok, extra = pcall(require, module)
+                    if ok and type(extra) == "table" then
+                        addNames(set, seen, extra, count)
                     end
                 end
             end
         end
+    end
+
+    local names = {}
+    for name in pairs(set) do
+        table.insert(names, name)
     end
     table.sort(names)
     return names
@@ -354,6 +406,7 @@ assert(getCharacter(), "[Toggler] no character")
 
 local data = toggleData()
 local allNames = itemList(data)
+log(#allNames, "candidate items")
 
 local function putClone(acc, genderFolder, itemName, label, index)
     local itemFolder = genderFolder:FindFirstChild(itemName)
