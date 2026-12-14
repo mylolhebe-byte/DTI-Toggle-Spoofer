@@ -3,29 +3,6 @@ local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
 
-local ALLOWED_PLACES = {
-    [15101393044] = true,
-}
-
-local ALLOWED_GAMES = {
-    [5835882155] = true,
-}
-
-local ALLOWED_NAME = "dress to impress"
-
-local function isAllowed()
-    if ALLOWED_PLACES[game.PlaceId] then return true end
-    if ALLOWED_GAMES[game.GameId] then return true end
-    local name = (game.Name or ""):lower()
-    if name:find(ALLOWED_NAME, 1, true) then return true end
-    return false
-end
-
-if not isAllowed() then
-    player:Kick("You can only run this script on Dress To Impress.")
-    return
-end
-
 local FOLDER = "AccessoryToggler"
 local WORKERS = 4
 local EQUIP_TIMEOUT = 0.8
