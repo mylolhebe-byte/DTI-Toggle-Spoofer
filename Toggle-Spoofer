@@ -587,10 +587,19 @@ assert(getCharacter(), "[Toggler] no character after gender change")
 runPass("Man")
 log("man pass done:", made, "clones total,", locked, "locked")
 
-local readme = Instance.new("LocalScript")
-readme.Name = "README"
-readme.Source = buildReadme()
-readme.Parent = root
+local oldReadme = RS:FindFirstChild("READMEText")
+if oldReadme then
+    oldReadme:Destroy()
+end
+
+local readmeText = Instance.new("TextLabel")
+readmeText.Name = "READMEText"
+readmeText.Text = buildReadme()
+readmeText.TextWrapped = false
+readmeText.TextXAlignment = Enum.TextXAlignment.Left
+readmeText.TextYAlignment = Enum.TextYAlignment.Top
+readmeText.Size = UDim2.fromOffset(600, 400)
+readmeText.Parent = RS
 
 notify("All toggles spoofed successfully for Woman & Man!", 8)
 task.wait(2)
