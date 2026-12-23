@@ -466,20 +466,40 @@ local function convertGroups(clone)
 end
 
 local function buildSubs(clone, subsOn, partMap)
-	local folder = Instance.new("Folder")
-	folder.Name = "On/Offs"
-	folder.Parent = clone
+	for _, model in ipairs(clone:GetChildren()) do
+		if model:IsA("Model") then
+			local made = {}
 
-	for _, subName in ipairs(subsOn) do
-		local model = Instance.new("Model")
-		model.Name = subName
-		model.Parent = folder
+			for _, part in ipairs(model:GetDescendants()) do
+				if part:IsA("BasePart") then
+					local key = part:GetAttribute(PID)
 
-		local keys = partMap[subName]
-		if keys then
-			for _, part in ipairs(clone:GetDescendants()) do
-				if part:IsA("BasePart") and keys[part:GetAttribute(PID)] then
-					part:Clone().Parent = model
+					if key then
+						for _, subName in ipairs(subsOn) do
+							local keys = partMap[subName]
+
+							if keys and keys[key] then
+								local subModel = made[subName]
+
+								if not subModel then
+									local container = model:FindFirstChild("On/Offs")
+
+									if not container then
+										container = Instance.new("Folder")
+										container.Name = "On/Offs"
+										container.Parent = model
+									end
+
+									subModel = Instance.new("Model")
+									subModel.Name = subName
+									subModel.Parent = container
+									made[subName] = subModel
+								end
+
+								part:Clone().Parent = subModel
+							end
+						end
+					end
 				end
 			end
 		end
