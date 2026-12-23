@@ -439,68 +439,95 @@ end
 
 local function convertGroups(clone)
 	for _, folder in ipairs(clone:GetChildren()) do
-		local model
+		if folder.Name ~= "CustomizationData" then
+			local model
 
-		if folder:IsA("Model") then
-			model = folder:Clone()
-		elseif folder:IsA("Folder") then
-			model = Instance.new("Model")
-			for _, c in ipairs(folder:GetChildren()) do
-				c:Clone().Parent = model
-			end
-		end
-
-		if model then
-			model.Parent = clone
-			model.Name = folder.Name
-
-			local primary = model.PrimaryPart or model:FindFirstChild("Primary") or model:FindFirstChild(folder.Name)
-			if primary then
-				model.PrimaryPart = primary
-				primary.Transparency = 0.65
+			if folder:IsA("Model") then
+				model = folder:Clone()
+			elseif folder:IsA("Folder") then
+				model = Instance.new("Model")
+				for _, c in ipairs(folder:GetChildren()) do
+					c:Clone().Parent = model
+				end
 			end
 
-			folder:Destroy()
+			if model then
+				model.Parent = clone
+				model.Name = folder.Name
+
+				local primary = model.PrimaryPart or model:FindFirstChild("Primary") or model:FindFirstChild(folder.Name)
+				if primary then
+					model.PrimaryPart = primary
+					primary.Transparency = 0.65
+				end
+
+				folder:Destroy()
+			end
 		end
 	end
 end
 
 local function buildSubs(clone, subsOn, partMap)
-	for _, model in ipairs(clone:GetChildren()) do
-		if model:IsA("Model") then
-			local made = {}
+	local models = {}
 
-			for _, part in ipairs(model:GetDescendants()) do
-				if part:IsA("BasePart") then
-					local key = part:GetAttribute(PID)
+	for _, child in ipairs(clone:GetChildren()) do
+		if child:IsA("Model") then
+			table.insert(models, child)
+		end
+	end
 
-					if key then
-						for _, subName in ipairs(subsOn) do
-							local keys = partMap[subName]
+	if #models == 0 then return end
 
-							if keys and keys[key] then
-								local subModel = made[subName]
+	local homed = {}
 
-								if not subModel then
-									local container = model:FindFirstChild("On/Offs")
+	for _, model in ipairs(models) do
+		local container
 
-									if not container then
-										container = Instance.new("Folder")
-										container.Name = "On/Offs"
-										container.Parent = model
-									end
+		for _, part in ipairs(model:GetDescendants()) do
+			if part:IsA("BasePart") then
+				local key = part:GetAttribute(PID)
 
-									subModel = Instance.new("Model")
-									subModel.Name = subName
-									subModel.Parent = container
-									made[subName] = subModel
-								end
+				if key then
+					for _, subName in ipairs(subsOn) do
+						local keys = partMap[subName]
 
-								part:Clone().Parent = subModel
+						if keys and keys[key] then
+							if not container then
+								container = Instance.new("Folder")
+								container.Name = "On/Offs"
+								container.Parent = model
 							end
+
+							local subModel = container:FindFirstChild(subName)
+							if not subModel then
+								subModel = Instance.new("Model")
+								subModel.Name = subName
+								subModel.Parent = container
+							end
+
+							part:Clone().Parent = subModel
+							homed[subName] = true
 						end
 					end
 				end
+			end
+		end
+	end
+
+	local fallback = models[1]
+
+	for _, subName in ipairs(subsOn) do
+		if not homed[subName] then
+			local container = fallback:FindFirstChild("On/Offs")
+			if not container then
+				container = Instance.new("Folder")
+				container.Name = "On/Offs"
+				container.Parent = fallback
+			end
+			if not container:FindFirstChild(subName) then
+				local subModel = Instance.new("Model")
+				subModel.Name = subName
+				subModel.Parent = container
 			end
 		end
 	end
@@ -538,7 +565,6 @@ end
 
 local function addVariant(acc, genderFolder, itemName, label, index, subsOn, partMap)
 	local clone = acc:Clone()
-	local simple = clone:FindFirstChild("! Simple On/Off SubToggle System") ~= nil
 
 	clone.Name = uniqueName(genderFolder, label)
 	clone:SetAttribute("SpoofSource", itemName)
@@ -551,22 +577,19 @@ local function addVariant(acc, genderFolder, itemName, label, index, subsOn, par
 		clone:SetAttribute(attr, nil)
 	end
 
+	local data = clone:FindFirstChild("CustomizationData")
+
 	for _, extra in ipairs(clone:GetDescendants()) do
 		if extra:IsA("Weld") or extra:IsA("WeldConstraint") or extra:IsA("Color3Value") then
-			if extra.Name ~= "KeepWeld" then
+			if extra.Name ~= "KeepWeld" and not (data and extra:IsDescendantOf(data)) then
 				extra:Destroy()
 			end
 		end
 	end
 
-	local data = clone:FindFirstChild("CustomizationData")
-	if data then
-		data:Destroy()
-	end
-
 	convertGroups(clone)
 
-	if simple and #subsOn > 0 then
+	if #subsOn > 0 then
 		buildSubs(clone, subsOn, partMap)
 	end
 
