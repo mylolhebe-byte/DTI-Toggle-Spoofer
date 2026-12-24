@@ -439,12 +439,12 @@ end
 
 local function convertGroups(clone)
 	for _, folder in ipairs(clone:GetChildren()) do
-		if folder.Name ~= "CustomizationData" then
+		if folder.Name ~= "CustomizationData" and folder.Name ~= "Settings" then
 			local model
 
 			if folder:IsA("Model") then
 				model = folder:Clone()
-			elseif folder:IsA("Folder") then
+			elseif folder:IsA("Folder") and folder.Name ~= "On/Offs" and folder.Name ~= "SwapToggles" then
 				model = Instance.new("Model")
 				for _, c in ipairs(folder:GetChildren()) do
 					c:Clone().Parent = model
@@ -467,6 +467,17 @@ local function convertGroups(clone)
 	end
 end
 
+local function inContainer(part, model)
+	local node = part.Parent
+	while node and node ~= model do
+		if node.Name == "On/Offs" or node.Name == "SwapToggles" then
+			return true
+		end
+		node = node.Parent
+	end
+	return false
+end
+
 local function buildSubs(clone, subsOn, partMap)
 	local models = {}
 
@@ -481,10 +492,8 @@ local function buildSubs(clone, subsOn, partMap)
 	local homed = {}
 
 	for _, model in ipairs(models) do
-		local container
-
 		for _, part in ipairs(model:GetDescendants()) do
-			if part:IsA("BasePart") then
+			if part:IsA("BasePart") and not inContainer(part, model) then
 				local key = part:GetAttribute(PID)
 
 				if key then
@@ -492,6 +501,7 @@ local function buildSubs(clone, subsOn, partMap)
 						local keys = partMap[subName]
 
 						if keys and keys[key] then
+							local container = model:FindFirstChild("On/Offs")
 							if not container then
 								container = Instance.new("Folder")
 								container.Name = "On/Offs"
@@ -505,7 +515,10 @@ local function buildSubs(clone, subsOn, partMap)
 								subModel.Parent = container
 							end
 
-							part:Clone().Parent = subModel
+							if subModel:FindFirstChildWhichIsA("BasePart", true) == nil then
+								part:Clone().Parent = subModel
+							end
+
 							homed[subName] = true
 						end
 					end
@@ -538,43 +551,64 @@ root.Name = FOLDER
 root.Parent = RS
 root:ClearAllChildren()
 
-local function itemModel(itemName)
-	local model = root:FindFirstChild(itemName)
-	if model and not model:IsA("Model") then
-		model:Destroy()
-		model = nil
+local function itemFolder(itemName)
+	local folder = root:FindFirstChild(itemName)
+	if folder and not folder:IsA("Folder") then
+		folder:Destroy()
+		folder = nil
 	end
-	if not model then
-		model = Instance.new("Model")
-		model.Name = itemName
-		model.Parent = root
-	end
-	return model
-end
-
-local function targetFolder(itemName, folderName)
-	local model = itemModel(itemName)
-	local folder = model:FindFirstChild(folderName)
 	if not folder then
 		folder = Instance.new("Folder")
-		folder.Name = folderName
-		folder.Parent = model
+		folder.Name = itemName
+		folder.Parent = root
 	end
 	return folder
 end
 
-local function addVariant(acc, genderFolder, itemName, label, index, subsOn, partMap)
-	local clone = acc:Clone()
-
-	clone.Name = uniqueName(genderFolder, label)
-	clone:SetAttribute("SpoofSource", itemName)
-	if index then
-		clone:SetAttribute("ToggleIndex", index)
+local function targetFolder(itemName, folderName)
+	local folder = itemFolder(itemName)
+	local gender = folder:FindFirstChild(folderName)
+	if not gender then
+		gender = Instance.new("Folder")
+		gender.Name = folderName
+		gender.Parent = folder
 	end
+	return gender
+end
+
+local function addVariant(acc, genderFolder, itemName, label, index, subsOn, partMap)
+	local resizeable = acc:GetAttribute("Resizeable") == true
+	local folderName = acc:GetAttribute("FolderName")
+	local roundPut = acc:GetAttribute("RoundPut")
+
+	local clone = acc:Clone()
+	clone.Name = uniqueName(genderFolder, label)
 	clone.Parent = genderFolder
 
 	for attr in clone:GetAttributes() do
 		clone:SetAttribute(attr, nil)
+	end
+
+	clone:SetAttribute("Resizeable", resizeable)
+	clone:SetAttribute("WasColored", true)
+	clone:SetAttribute("ToggleIndex", index or 1)
+	clone:SetAttribute("RoundPut", roundPut or 1)
+
+	for _, subName in ipairs(subsOn) do
+		clone:SetAttribute("SubToggle" .. subName, "On")
+	end
+
+	if folderName == nil then
+		for _, child in ipairs(clone:GetChildren()) do
+			if child:IsA("Model") or child:IsA("Folder") then
+				folderName = child.Name
+				break
+			end
+		end
+	end
+
+	if folderName then
+		clone:SetAttribute("FolderName", folderName)
 	end
 
 	local data = clone:FindFirstChild("CustomizationData")
@@ -585,6 +619,12 @@ local function addVariant(acc, genderFolder, itemName, label, index, subsOn, par
 				extra:Destroy()
 			end
 		end
+	end
+
+	if #subsOn > 0 and not clone:FindFirstChild("! Simple On/Off SubToggle System") then
+		local marker = Instance.new("StringValue")
+		marker.Name = "! Simple On/Off SubToggle System"
+		marker.Parent = clone
 	end
 
 	convertGroups(clone)
@@ -722,9 +762,9 @@ local function process(itemName, gender)
 
 	unequip(itemName)
 
-	local model = root:FindFirstChild(itemName)
-	if model and #model:GetChildren() == 0 then
-		model:Destroy()
+	local folder = root:FindFirstChild(itemName)
+	if folder and #folder:GetChildren() == 0 then
+		folder:Destroy()
 	end
 end
 
@@ -786,15 +826,15 @@ local function buildReadme()
 		return a.Name < b.Name
 	end)
 
-	for _, model in ipairs(items) do
-		table.insert(lines, "== " .. model.Name .. " ==")
+	for _, folder in ipairs(items) do
+		table.insert(lines, "== " .. folder.Name .. " ==")
 
 		for _, folderName in ipairs({ "Woman", "Man", "Resizeable" }) do
-			local folder = model:FindFirstChild(folderName)
-			if folder then
-				table.insert(lines, "   [" .. folderName .. "] " .. #folder:GetChildren() .. " versions")
+			local gender = folder:FindFirstChild(folderName)
+			if gender then
+				table.insert(lines, "   [" .. folderName .. "] " .. #gender:GetChildren() .. " versions")
 
-				local entry = entryFor(data, model.Name, folderName == "Man" and "Man" or "Woman")
+				local entry = entryFor(data, folder.Name, folderName == "Man" and "Man" or "Woman")
 				if entry and type(entry.SubToggles) == "table" then
 					local names = {}
 					for name in pairs(entry.SubToggles) do
