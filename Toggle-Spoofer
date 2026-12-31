@@ -7,11 +7,14 @@ local HIDDEN = "SubToggleHidden"
 local PID = "__pid"
 
 local FOLDER = "AccessoryToggler"
-local WORKERS = 4
-local EQUIP_TIMEOUT = 0.8
+
+-- Fast = réglages d'origine
+local WORKERS = 2
+local EQUIP_TIMEOUT = 2
 local TOGGLE_TIMEOUT = 1.2
 local UNEQUIP_TIMEOUT = 0.5
 local SUB_TIMEOUT = 1.5
+local ITEM_PAUSE = 0
 
 local done = {}
 local inaccessible = {}
@@ -105,6 +108,163 @@ end
 
 refreshHud()
 
+--[[ Panneau de démarrage ]] ----------------------------------------------------
+
+local SPEEDS = {
+	Slow = { workers = 1, equip = 4.5, toggle = 3, unequip = 1.5, sub = 4, pause = 0.35 },
+	Mid = { workers = 1, equip = 3, toggle = 2, unequip = 1, sub = 2.5, pause = 0.15 },
+	Fast = { workers = 2, equip = 2, toggle = 1.2, unequip = 0.5, sub = 1.5, pause = 0 },
+}
+
+local selected = { gender = "Both", speed = "Fast" }
+local choice = { done = false }
+local groups = { gender = {}, speed = {} }
+
+local picker = Instance.new("Frame")
+picker.Name = "AccessoryTogglerSetup"
+picker.AnchorPoint = Vector2.new(0.5, 0.5)
+picker.Position = UDim2.fromScale(0.5, 0.5)
+picker.Size = UDim2.fromOffset(320, 262)
+picker.BackgroundColor3 = Color3.fromRGB(34, 20, 34)
+picker.BackgroundTransparency = 0.05
+picker.BorderSizePixel = 0
+picker.ZIndex = 10
+picker.Parent = gui
+
+local pickerCorner = Instance.new("UICorner")
+pickerCorner.CornerRadius = UDim.new(0, 12)
+pickerCorner.Parent = picker
+
+local pickerStroke = Instance.new("UIStroke")
+pickerStroke.Color = Color3.fromRGB(255, 150, 200)
+pickerStroke.Thickness = 2
+pickerStroke.Parent = picker
+
+local function pickerText(text, y, size, color)
+	local label = Instance.new("TextLabel")
+	label.Font = Enum.Font.FredokaOne
+	label.Text = text
+	label.TextSize = size
+	label.TextColor3 = color or Color3.fromRGB(255, 220, 240)
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.new(1, -40, 0, 24)
+	label.Position = UDim2.fromOffset(20, y)
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.ZIndex = 11
+	label.Parent = picker
+	return label
+end
+
+pickerText("Accessory Toggler", 12, 20, Color3.fromRGB(255, 255, 255))
+pickerText("Target and speed", 36, 14, Color3.fromRGB(200, 160, 190))
+
+local function pickerRow(y)
+	local row = Instance.new("Frame")
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, -40, 0, 32)
+	row.Position = UDim2.fromOffset(20, y)
+	row.ZIndex = 11
+	row.Parent = picker
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.Padding = UDim.new(0, 8)
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = row
+
+	return row
+end
+
+local function paint()
+	for group, list in pairs(groups) do
+		for label, button in pairs(list) do
+			local active = selected[group] == label
+			button.BackgroundColor3 = active and Color3.fromRGB(226, 68, 140) or Color3.fromRGB(62, 42, 62)
+			button.TextTransparency = active and 0 or 0.4
+		end
+	end
+end
+
+local function pickerButton(row, group, label)
+	local button = Instance.new("TextButton")
+	button.Font = Enum.Font.FredokaOne
+	button.Text = label
+	button.TextSize = 15
+	button.TextColor3 = Color3.fromRGB(255, 255, 255)
+	button.BackgroundColor3 = Color3.fromRGB(62, 42, 62)
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = true
+	button.Size = UDim2.fromOffset(86, 30)
+	button.ZIndex = 12
+	button.Parent = row
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = button
+
+	button.MouseButton1Click:Connect(function()
+		selected[group] = label
+		paint()
+	end)
+
+	groups[group][label] = button
+	return button
+end
+
+pickerText("Target", 76, 14, Color3.fromRGB(200, 160, 190))
+local genderRow = pickerRow(96)
+pickerButton(genderRow, "gender", "Woman")
+pickerButton(genderRow, "gender", "Man")
+pickerButton(genderRow, "gender", "Both")
+
+pickerText("Speed", 138, 14, Color3.fromRGB(200, 160, 190))
+local speedRow = pickerRow(158)
+pickerButton(speedRow, "speed", "Slow")
+pickerButton(speedRow, "speed", "Mid")
+pickerButton(speedRow, "speed", "Fast")
+
+local startButton = Instance.new("TextButton")
+startButton.Font = Enum.Font.FredokaOne
+startButton.Text = "Start"
+startButton.TextSize = 18
+startButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+startButton.BackgroundColor3 = Color3.fromRGB(226, 68, 140)
+startButton.BorderSizePixel = 0
+startButton.Size = UDim2.new(1, -40, 0, 36)
+startButton.Position = UDim2.fromOffset(20, 204)
+startButton.ZIndex = 12
+startButton.Parent = picker
+
+local startCorner = Instance.new("UICorner")
+startCorner.CornerRadius = UDim.new(0, 10)
+startCorner.Parent = startButton
+
+startButton.MouseButton1Click:Connect(function()
+	choice.gender = selected.gender
+	choice.speed = selected.speed
+	choice.done = true
+	picker:Destroy()
+end)
+
+paint()
+
+while not choice.done do
+	RunService.Heartbeat:Wait()
+end
+
+local preset = SPEEDS[choice.speed] or SPEEDS.Fast
+WORKERS = preset.workers
+EQUIP_TIMEOUT = preset.equip
+TOGGLE_TIMEOUT = preset.toggle
+UNEQUIP_TIMEOUT = preset.unequip
+SUB_TIMEOUT = preset.sub
+ITEM_PAUSE = preset.pause
+
+log("target:", choice.gender, "| speed:", choice.speed)
+
+--[[ Remotes ]] -----------------------------------------------------------------
+
 local utilities = waitChild(RS, "Utilities", 30)
 local getRemoteEvent = require(waitChild(utilities, "GetRemoteEvent", 30))
 local equipRemote = getRemoteEvent("EquipItem")
@@ -191,15 +351,22 @@ local function equip(itemName)
 	if folder and folder:FindFirstChild(itemName) then
 		return folder[itemName]
 	end
-	pcall(function() equipRemote:FireServer(itemName) end)
-	local found = poll(function()
-		local f = equippedFolder(getCharacter())
-		return f and f:FindFirstChild(itemName)
-	end, EQUIP_TIMEOUT)
-	if not found then
-		inaccessible[itemName] = true
+
+	local found
+	for attempt = 1, 2 do
+		pcall(function() equipRemote:FireServer(itemName) end)
+		found = poll(function()
+			local f = equippedFolder(getCharacter())
+			return f and f:FindFirstChild(itemName)
+		end, EQUIP_TIMEOUT)
+		if found then
+			return found
+		end
+		task.wait(0.15)
 	end
-	return found
+
+	inaccessible[itemName] = true
+	return nil
 end
 
 local function giveVip()
@@ -310,43 +477,93 @@ local function entryFor(data, itemName, gender)
 	end
 end
 
+-- mirrors the server's subToggleAttribute()
+local function subAttr(name)
+	return "SubToggle" .. string.gsub(tostring(name), "[^%w_]", "_")
+end
+
+local function defaultIndexOf(entry)
+	local value = type(entry) == "table" and type(entry.Default) == "table" and entry.Default[1]
+	return type(value) == "number" and value or 1
+end
+
+local function defaultSwaps(entry)
+	local value = type(entry) == "table" and type(entry.Default) == "table" and entry.Default[3]
+	return type(value) == "table" and value or {}
+end
+
+-- every variant carries the name it has to be filed under:
+-- toggle.ToggleTo for template swaps, "<target>_<option>" for swap options.
 local function variantsFor(entry)
 	local out = {}
-	local function scan(toggles)
+	local defaultIndex = defaultIndexOf(entry)
+	local swapDefaults = defaultSwaps(entry)
+
+	local function scan(toggles, skin)
 		if type(toggles) ~= "table" then return end
 		for index, toggle in ipairs(toggles) do
 			if type(toggle) == "table" then
+				local target = type(toggle.ToggleTo) == "string" and toggle.ToggleTo or nil
+				local isDefault = skin == nil and index == defaultIndex
+
+				if not isDefault then
+					table.insert(out, { index = index, skin = skin, target = target, swap = {} })
+				end
+
 				if type(toggle.SwapToggles) == "table" then
 					for key, def in pairs(toggle.SwapToggles) do
 						local options = type(def) == "table" and def.options
 						if type(options) == "table" then
 							for optionIndex, option in ipairs(options) do
 								local name = type(option) == "table" and option.Name or option
-								if type(name) == "string" and name ~= "None" then
-									table.insert(out, { index = index, swap = { [key] = { index = optionIndex } }, label = name })
+								local skip = isDefault and optionIndex == (swapDefaults[key] or 1)
+								if type(name) == "string" and name ~= "None" and not skip then
+									table.insert(out, {
+										index = index,
+										skin = skin,
+										target = target,
+										optionName = name,
+										optionIndex = optionIndex,
+										swap = { [key] = { index = optionIndex } },
+										swapName = type(def) == "table" and (def.displayName or key) or key,
+									})
 								end
 							end
 						end
 					end
 				end
-				if type(toggle.ToggleTo) == "string" then
-					table.insert(out, { index = index, swap = {}, label = toggle.ToggleTo })
-				end
 			end
 		end
 	end
-	scan(entry.Toggles)
+
+	scan(entry.Toggles, nil)
 	if type(entry.Skins) == "table" then
-		for _, skin in ipairs(entry.Skins) do
-			if type(skin) == "table" then scan(skin.Toggles) end
+		for skinIndex, skin in ipairs(entry.Skins) do
+			if skinIndex > 1 and type(skin) == "table" then
+				scan(skin.Toggles, skinIndex)
+			end
 		end
 	end
 	return out
 end
 
-local function fireToggle(itemName, index, subs, swap)
+local function variantName(variant)
+	if variant.optionName then
+		return (variant.target or "Accessory") .. "_" .. variant.optionName
+	end
+	if type(variant.target) == "string" and variant.target ~= "Accessory" then
+		return variant.target
+	end
+	if variant.skin then
+		return "Accessory_Skin" .. variant.skin .. "_" .. variant.index
+	end
+	return "Accessory" .. variant.index
+end
+
+-- server slot order: (itemName, toggleIndex, subToggles, _, _, swapToggles, skinIndex)
+local function fireToggle(itemName, index, subs, swap, skinIndex)
 	pcall(function()
-		toggleRemote:FireServer(itemName, index, subs, swap or {}, nil)
+		toggleRemote:FireServer(itemName, index, subs, nil, nil, swap or {}, skinIndex)
 	end)
 	local deadline = os.clock() + TOGGLE_TIMEOUT
 	local acc
@@ -403,6 +620,21 @@ local function sampleHidden(root)
 	return keys
 end
 
+-- sub-toggled parts are parked into ServerStorage, so they leave the client tree
+-- entirely and never carry HIDDEN. diffing the path set is the only signal left.
+local function samplePaths(root)
+	local keys = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local key = d:GetAttribute(PID)
+			if key then
+				keys[key] = true
+			end
+		end
+	end
+	return keys
+end
+
 local function signature(keys)
 	local list = {}
 	for key in pairs(keys) do
@@ -412,19 +644,17 @@ local function signature(keys)
 	return table.concat(list, "|")
 end
 
-local function settleHidden(root, timeout)
+local function settle(root, sampler, timeout)
 	local deadline = os.clock() + (timeout or SUB_TIMEOUT)
 	local previous
 	local stable = 0
 
 	while os.clock() < deadline do
-		local keys = sampleHidden(root)
-		local sig = signature(keys)
-
+		local sig = signature(sampler(root))
 		if previous == sig then
 			stable += 1
 			if stable >= 2 then
-				return keys
+				return
 			end
 		else
 			stable = 0
@@ -433,8 +663,28 @@ local function settleHidden(root, timeout)
 
 		RunService.Heartbeat:Wait()
 	end
+end
 
-	return sampleHidden(root)
+local function settlePaths(root, timeout)
+	settle(root, samplePaths, timeout)
+end
+
+local function settleHidden(root, timeout)
+	settle(root, sampleHidden, timeout)
+end
+
+local function diffPaths(baseline, root)
+	local current = samplePaths(root)
+	local removed = {}
+	for key in pairs(baseline) do
+		if not current[key] then
+			removed[key] = true
+		end
+	end
+	for key in pairs(sampleHidden(root)) do
+		removed[key] = true
+	end
+	return removed
 end
 
 local function convertGroups(clone)
@@ -576,13 +826,14 @@ local function targetFolder(itemName, folderName)
 	return gender
 end
 
-local function addVariant(acc, genderFolder, itemName, label, index, subsOn, partMap)
+local function addVariant(acc, genderFolder, itemName, gender, name, variant, subsOn, partMap)
+	local index = variant and variant.index
 	local resizeable = acc:GetAttribute("Resizeable") == true
 	local folderName = acc:GetAttribute("FolderName")
 	local roundPut = acc:GetAttribute("RoundPut")
 
 	local clone = acc:Clone()
-	clone.Name = uniqueName(genderFolder, label)
+	clone.Name = uniqueName(genderFolder, name)
 	clone.Parent = genderFolder
 
 	for attr in clone:GetAttributes() do
@@ -591,11 +842,20 @@ local function addVariant(acc, genderFolder, itemName, label, index, subsOn, par
 
 	clone:SetAttribute("Resizeable", resizeable)
 	clone:SetAttribute("WasColored", true)
-	clone:SetAttribute("ToggleIndex", index or 1)
+	clone:SetAttribute("ToggleIndex", index or defaultIndexOf(entryFor(toggleData(), itemName, gender) or {}))
 	clone:SetAttribute("RoundPut", roundPut or 1)
 
+	-- the server picks the swap option from this attribute and the skin from SkinIndex,
+	-- both are wiped by the attribute reset above so they have to be written back
+	if variant and variant.swapName then
+		clone:SetAttribute("Swap" .. tostring(variant.swapName), variant.optionIndex)
+	end
+	if variant and variant.skin then
+		clone:SetAttribute("SkinIndex", variant.skin)
+	end
+
 	for _, subName in ipairs(subsOn) do
-		clone:SetAttribute("SubToggle" .. subName, "On")
+		clone:SetAttribute(subAttr(subName), "On")
 	end
 
 	if folderName == nil then
@@ -643,9 +903,9 @@ local function addVariant(acc, genderFolder, itemName, label, index, subsOn, par
 	addLoaded()
 end
 
-local function placeVariant(acc, itemName, gender, index, subsOn, partMap)
+local function placeVariant(acc, itemName, gender, variant, name, subsOn, partMap)
 	local folderName = acc:GetAttribute("Resizeable") == true and "Resizeable" or gender
-	local key = itemName .. "|" .. folderName .. "|" .. tostring(index or "base")
+	local key = itemName .. "|" .. folderName .. "|" .. name
 
 	if placed[key] then
 		return false
@@ -653,7 +913,7 @@ local function placeVariant(acc, itemName, gender, index, subsOn, partMap)
 	placed[key] = true
 
 	local folder = targetFolder(itemName, folderName)
-	addVariant(acc, folder, itemName, index and ("Accessory" .. index) or "Accessory", index, subsOn, partMap)
+	addVariant(acc, folder, itemName, gender, name, variant, subsOn, partMap)
 	return true
 end
 
@@ -681,8 +941,9 @@ local allNames = itemList(data)
 log(#allNames, "candidate items")
 
 local function process(itemName, gender)
-	local entry, borrowed = entryFor(data, itemName, gender)
+	local entry = entryFor(data, itemName, gender)
 	local variants = entry and variantsFor(entry) or {}
+	local defaultIndex = defaultIndexOf(entry)
 
 	if not equip(itemName) then
 		skipped += 1
@@ -700,21 +961,24 @@ local function process(itemName, gender)
 		table.sort(subsOn)
 	end
 
-	local originalIndex = acc and acc:GetAttribute("ToggleIndex") or 1
 	local allOn = {}
 	for _, name in ipairs(subsOn) do
 		allOn[name] = "On"
 	end
 
+	local partMap = {}
+
 	if #subsOn > 0 then
-		local a = fireToggle(itemName, originalIndex, allOn)
+		local a = fireToggle(itemName, defaultIndex, allOn)
 		if a then
 			stampPaths(a)
-			settleHidden(a)
+			settlePaths(a)
+			stampPaths(a)
 		end
 	end
 
-	local partMap = {}
+	local base = currentAccessory(itemName)
+	local baseline = base and samplePaths(base) or {}
 
 	for _, subName in ipairs(subsOn) do
 		local state = {}
@@ -723,40 +987,54 @@ local function process(itemName, gender)
 		end
 		state[subName] = "Off"
 
-		local a = fireToggle(itemName, originalIndex, state)
+		local a = fireToggle(itemName, defaultIndex, state)
 		if a then
 			stampPaths(a)
-			partMap[subName] = settleHidden(a)
+			settlePaths(a)
+			stampPaths(a)
+			partMap[subName] = diffPaths(baseline, a)
 		end
 	end
 
 	if #subsOn > 0 then
-		local a = fireToggle(itemName, originalIndex, allOn)
+		local a = fireToggle(itemName, defaultIndex, allOn)
 		if a then
-			settleHidden(a)
+			settlePaths(a)
 		end
 	end
 
 	local current = currentAccessory(itemName)
 	if current then
 		stampPaths(current)
-		placeVariant(current, itemName, gender, nil, subsOn, partMap)
+		settlePaths(current)
+		stampPaths(current)
+
+		-- the base slot is hardcoded to "Accessory" by togglerTemplate, it always holds the default look
+		placeVariant(current, itemName, gender, { index = defaultIndex }, "Accessory", subsOn, partMap)
+
+		-- if the default toggle names its own template, file a copy under that name
+		-- so choosing the default index again resolves instead of dead-ending
+		local defaultToggle = type(entry) == "table" and type(entry.Toggles) == "table" and entry.Toggles[defaultIndex]
+		local defaultTarget = type(defaultToggle) == "table" and defaultToggle.ToggleTo
+		if type(defaultTarget) == "string" and defaultTarget ~= "Accessory" then
+			placeVariant(current, itemName, gender, { index = defaultIndex }, defaultTarget, subsOn, partMap)
+		end
 	end
 
 	for _, variant in ipairs(variants) do
-		if variant.index ~= 1 then
-			local v = fireToggle(itemName, variant.index, allOn, variant.swap)
+		local v = fireToggle(itemName, variant.index, allOn, variant.swap, variant.skin)
+		local applied = v
+			and v:GetAttribute("ToggleIndex") == variant.index
+			and (variant.skin == nil or v:GetAttribute("SkinIndex") == variant.skin)
 
-			if v and v:GetAttribute("ToggleIndex") == variant.index then
-				stampPaths(v)
-				settleHidden(v)
-				if not placeVariant(v, itemName, gender, variant.index, subsOn, partMap) then
-					locked += 1
-				end
-			else
-				locked += 1
-				addBlocked()
-			end
+		if applied then
+			stampPaths(v)
+			settlePaths(v)
+			stampPaths(v)
+			placeVariant(v, itemName, gender, variant, variantName(variant), subsOn, partMap)
+		else
+			locked += 1
+			addBlocked()
 		end
 	end
 
@@ -772,9 +1050,17 @@ local function runPass(gender)
 	inaccessible = {}
 	placed = {}
 
+	local character = getCharacter()
+	local equipped = character and equippedFolder(character)
+	if equipped then
+		for _, accessory in ipairs(equipped:GetChildren()) do
+			unequip(accessory.Name)
+		end
+	end
+
 	local cursor = 0
 	local finished = 0
-	local workers = math.min(WORKERS, #allNames)
+	local workers = math.max(1, math.min(WORKERS, #allNames))
 
 	for _ = 1, workers do
 		task.spawn(function()
@@ -789,6 +1075,9 @@ local function runPass(gender)
 					if not ok then
 						log("error on", itemName, ":", err)
 					end
+				end
+				if ITEM_PAUSE > 0 then
+					task.wait(ITEM_PAUSE)
 				end
 			end
 			finished += 1
@@ -832,17 +1121,22 @@ local function buildReadme()
 		for _, folderName in ipairs({ "Woman", "Man", "Resizeable" }) do
 			local gender = folder:FindFirstChild(folderName)
 			if gender then
-				table.insert(lines, "   [" .. folderName .. "] " .. #gender:GetChildren() .. " versions")
+				local names = {}
+				for _, version in ipairs(gender:GetChildren()) do
+					table.insert(names, version.Name)
+				end
+				table.sort(names)
+				table.insert(lines, "   [" .. folderName .. "] " .. table.concat(names, ", "))
 
 				local entry = entryFor(data, folder.Name, folderName == "Man" and "Man" or "Woman")
 				if entry and type(entry.SubToggles) == "table" then
-					local names = {}
+					local subs = {}
 					for name in pairs(entry.SubToggles) do
-						table.insert(names, name)
+						table.insert(subs, name)
 					end
-					table.sort(names)
+					table.sort(subs)
 
-					for _, name in ipairs(names) do
+					for _, name in ipairs(subs) do
 						local definition = entry.SubToggles[name]
 						local lockedTag = type(definition) == "table" and definition.Locked and " [locked]" or ""
 						table.insert(lines, "      SubToggle: " .. name .. lockedTag)
@@ -861,19 +1155,25 @@ local function buildReadme()
 	return table.concat(lines, "\n")
 end
 
-runPass("Woman")
-log("woman pass done:", made, "clones,", locked, "locked")
-
-notify("Woman toggle spoofer is finished, starting on Man now!", 5)
-
-if not changeGender("Man") then
-	notify("Gender change timed out, continuing on Man anyway", 4, "Error")
+local function runGender(gender)
+	if not changeGender(gender) then
+		notify("Gender change timed out, continuing on " .. gender .. " anyway", 4, "Error")
+	end
+	task.wait(0.8)
+	assert(getCharacter(), "[Toggler] no character")
+	runPass(gender)
+	log(gender .. " pass done:", made, "clones,", locked, "locked")
 end
-task.wait(0.8)
-assert(getCharacter(), "[Toggler] no character after gender change")
 
-runPass("Man")
-log("man pass done:", made, "clones total,", locked, "locked")
+local first = choice.gender == "Man" and "Man" or "Woman"
+local second = choice.gender == "Both" and (first == "Woman" and "Man" or "Woman") or nil
+
+runGender(first)
+
+if second then
+	notify(first .. " pass finished, starting on " .. second .. " now!", 5)
+	runGender(second)
+end
 
 local oldReadme = RS:FindFirstChild("READMEText")
 if oldReadme then
@@ -889,17 +1189,30 @@ readmeText.TextYAlignment = Enum.TextYAlignment.Top
 readmeText.Size = UDim2.fromOffset(600, 400)
 readmeText.Parent = RS
 
-notify("All toggles spoofed successfully for Woman & Man!", 8)
+local scope = choice.gender == "Both" and "Woman & Man" or choice.gender
+notify("All toggles spoofed successfully for " .. scope .. "!", 8)
 task.wait(2)
 
 local SSI = "saveinstance"
 local CACHE = "ssi_cache.luau"
 
+local STAMP = os.time() .. "_" .. math.random(1000, 9999)
+local OUT = "ssi_dump_" .. STAMP
+
 local OPTIONS = {
-	RemovePlayerCharacters = false,
+	RemovePlayerCharacters = true,
 	Binary = false,
 	XML = true,
 	ShowStatus = true,
+	FilePath = OUT,
+	Compress = false,
+
+	noscripts = false,
+	Decompile = true,
+	DecompileTimeout = 120,
+	Save_Unions = true,
+	Save_Terrain = true,
+	IgnoreDefaultProps = true,
 }
 
 local SOURCES = {
@@ -939,6 +1252,64 @@ assert(source, "[SSI] Téléchargement impossible et aucun cache valide.")
 
 pcall(writefile, CACHE, source)
 
+local BANNERS = {
+	"saveinstance", "synsaveinstance", "universalsynsaveinstance",
+	"discord", "decompil", "konstant", "medal", "bytecode",
+	"copied", "copy", "copyright", "v1", "v2", "v3", "v4",
+}
+
+local function isBanner(text)
+	local lower = text:lower()
+	for _, key in ipairs(BANNERS) do
+		if lower:find(key, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function stripLeadingBanner(source)
+	local index = 1
+	local length = #source
+
+	while index <= length do
+		local rest = source:sub(index)
+
+		local blank = rest:match("^[ \t\r\n]+")
+		if blank then
+			index += #blank
+			goto continue
+		end
+
+		if rest:sub(1, 2) == "--" then
+			local unit
+			local equals = rest:match("^%-%-%[(=*)%[")
+			if equals then
+				local close = "]" .. equals .. "]"
+				local stop = rest:find(close, 5 + #equals, true)
+				if stop then
+					unit = rest:sub(1, stop + #close - 1)
+				end
+			end
+			if not unit then
+				local newline = rest:find("\n", 1, true)
+				unit = newline and rest:sub(1, newline) or rest
+			end
+
+			if isBanner(unit) then
+				index += #unit
+				goto continue
+			end
+		end
+
+		break
+
+		::continue::
+	end
+
+	return source:sub(index)
+end
+
 local function patch(src)
 	local out, n = src:gsub("attributeRefsInline%s*=%s*OPTIONS%.Binary", "attributeRefsInline = false")
 	if n > 0 then return out, "inline-off" end
@@ -952,11 +1323,44 @@ local function patch(src)
 	return src, nil
 end
 
+local function forceOptions(src)
+	src = src:gsub("(Save_Unions%s*=%s*)false", "%1true")
+	src = src:gsub("(SaveUnions%s*=%s*)false", "%1true")
+	src = src:gsub("(Save_Terrain%s*=%s*)false", "%1true")
+	src = src:gsub("(SaveTerrain%s*=%s*)false", "%1true")
+	src = src:gsub("(Decompile%s*=%s*)false", "%1true")
+	src = src:gsub("(noscripts%s*=%s*)true", "%1false")
+	src = src:gsub("(IgnoreDefaultProps%s*=%s*)false", "%1true")
+	src = src:gsub("(IgnoreDefaults%s*=%s*)false", "%1true")
+	src = src:gsub("(RemovePlayerCharacters%s*=%s*)false", "%1true")
+	return src
+end
+
 local patched, mode = patch(source)
+patched = forceOptions(patched)
 print(mode and ("[SSI] Contournement appliqué (" .. mode .. ").") or "[SSI] Aucun patch nécessaire.")
 
 local chunk, err = loadstring(patched, SSI)
+if not chunk then
+	warn("[SSI] Patch cassé (" .. tostring(err) .. "), source brute.")
+	patched = forceOptions(source)
+	chunk, err = loadstring(patched, SSI)
+end
 assert(chunk, "[SSI] loadstring : " .. tostring(err))
+
+local realDecompile = decompile
+if type(realDecompile) == "function" then
+	decompile = function(...)
+		local result = realDecompile(...)
+		if type(result) == "string" then
+			return stripLeadingBanner(result)
+		end
+		return result
+	end
+	print("[SSI] Hook decompile installé.")
+else
+	warn("[SSI] decompile absent, nettoyage en post-traitement seulement.")
+end
 
 local run = chunk()
 assert(type(run) == "function", "[SSI] La source n'a pas renvoyé de fonction.")
@@ -967,9 +1371,70 @@ if not ok then
 	warn("[SSI] Échec : " .. msg)
 
 	OPTIONS.Binary = false
-	OPTIONS.FilePath = "ssi_retry_" .. os.time()
+	OPTIONS.XML = true
+	OPTIONS.FilePath = OUT .. "_b"
 	local ok2, err3 = pcall(run, OPTIONS)
 	assert(ok2, "[SSI] Échec définitif : " .. tostring(err3))
+end
+
+local function stripBanners(text)
+	local removed = 0
+	local cleaned = text:gsub('(<ProtectedString name="Source">)(.-)(</ProtectedString>)', function(open, body, close)
+		local trimmed = stripLeadingBanner(body)
+		if #trimmed ~= #body then
+			removed += 1
+		end
+		return open .. trimmed .. close
+	end)
+	return cleaned, removed
+end
+
+local function findOutput(name)
+	local found = {}
+
+	local okList, listing = pcall(listfiles, ".")
+	if okList and type(listing) == "table" then
+		for _, path in ipairs(listing) do
+			if type(path) == "string" and path:find(name, 1, true) and isfile(path) then
+				table.insert(found, path)
+			end
+		end
+	end
+
+	for _, candidate in ipairs({ name, name .. ".rbxlx", name .. ".rbxl", name .. ".xml" }) do
+		if isfile(candidate) then
+			table.insert(found, candidate)
+		end
+	end
+
+	return found[1]
+end
+
+local total = 0
+
+for _, name in ipairs({ OUT, OUT .. "_b" }) do
+	local path = findOutput(name)
+	if path then
+		local okRead, text = pcall(readfile, path)
+		if okRead and type(text) == "string" then
+			local cleaned, removed = stripBanners(text)
+			if removed > 0 then
+				local okWrite, errWrite = pcall(writefile, path, cleaned)
+				if okWrite then
+					total += removed
+					print("[SSI] " .. removed .. " bannière(s) retirée(s) de " .. path .. ".")
+				else
+					warn("[SSI] Écriture impossible sur " .. path .. " : " .. tostring(errWrite))
+				end
+			end
+		else
+			warn("[SSI] Lecture impossible de " .. path .. " : " .. tostring(text))
+		end
+	end
+end
+
+if total == 0 then
+	print("[SSI] Aucune bannière restante (hook en amont ou sortie déjà propre).")
 end
 
 print("[SSI] Sauvegarde terminée.")
